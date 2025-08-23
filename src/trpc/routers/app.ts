@@ -1,6 +1,21 @@
 import { z } from 'zod';
 import { baseProcedure, createTRPCRouter } from '../init';
+import {inngest} from '@/inngest/client';
 export const appRouter = createTRPCRouter({
+  invoke: baseProcedure
+      .input(
+        z.object({
+          name: z.string(),
+        }),
+      )
+      .mutation(async ({input}) => {
+        await inngest.send({
+          name: 'app/hello.world',
+          data: {
+            email: input.name,
+          },
+        });
+      }),
   hello: baseProcedure
     .input(
       z.object({
