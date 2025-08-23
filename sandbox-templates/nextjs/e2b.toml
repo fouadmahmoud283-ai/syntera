@@ -1,0 +1,17 @@
+# This is a config for E2B sandbox template.
+# You can use template ID (6wxls5k09qkv7hya9x13) or template name (syntera-nextjs-fouad1) to create a sandbox:
+
+# Python SDK
+# from e2b import Sandbox, AsyncSandbox
+# sandbox = Sandbox("syntera-nextjs-fouad1") # Sync sandbox
+# sandbox = await AsyncSandbox.create("syntera-nextjs-fouad1") # Async sandbox
+
+# JS SDK
+# import { Sandbox } from 'e2b'
+# const sandbox = await Sandbox.create('syntera-nextjs-fouad1')
+
+team_id = "cf057bcb-a481-4086-ae96-222f057ecf14"
+start_cmd = "/compile_page.sh"
+dockerfile = "e2b.Dockerfile"
+template_name = "syntera-nextjs-fouad1"
+template_id = "6wxls5k09qkv7hya9x13"
