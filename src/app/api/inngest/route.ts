@@ -1,10 +1,17 @@
 import { serve } from "inngest/next";
 import { inngest } from "../../../inngest/client";
-import { helloWorld } from "../../../inngest/functions";
+import { codeAgentic } from "../../../inngest/functions";
 
-export const { GET, POST, PUT } = serve({
+// Create the serve handler with proper configuration
+const handler = serve({
   client: inngest,
   functions: [
-    helloWorld, // <-- This is where you'll always add all your functions
+    codeAgentic,
   ],
+  // Add proper error handling for JSON parsing issues
+  onError: (error) => {
+    console.error("Inngest error:", error);
+  },
 });
+
+export const { GET, POST, PUT } = handler;

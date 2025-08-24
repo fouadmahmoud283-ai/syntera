@@ -1,0 +1,36 @@
+-- CreateEnum
+CREATE TYPE "public"."MessageRole" AS ENUM ('user', 'assistant');
+
+-- CreateEnum
+CREATE TYPE "public"."MessageType" AS ENUM ('Result', 'Error');
+
+-- CreateTable
+CREATE TABLE "public"."Message" (
+    "id" TEXT NOT NULL,
+    "content" TEXT NOT NULL,
+    "role" "public"."MessageRole" NOT NULL,
+    "type" "public"."MessageType" NOT NULL,
+    "createdat" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedat" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "Message_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateTable
+CREATE TABLE "public"."Fragment" (
+    "id" TEXT NOT NULL,
+    "messageId" TEXT NOT NULL,
+    "sandboxURL" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "files" JSONB NOT NULL,
+    "createdat" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedat" TIMESTAMP(3) NOT NULL,
+
+    CONSTRAINT "Fragment_pkey" PRIMARY KEY ("id")
+);
+
+-- CreateIndex
+CREATE UNIQUE INDEX "Fragment_messageId_key" ON "public"."Fragment"("messageId");
+
+-- AddForeignKey
+ALTER TABLE "public"."Fragment" ADD CONSTRAINT "Fragment_messageId_fkey" FOREIGN KEY ("messageId") REFERENCES "public"."Message"("id") ON DELETE CASCADE ON UPDATE CASCADE;

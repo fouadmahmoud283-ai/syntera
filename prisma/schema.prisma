@@ -13,3 +13,33 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+enum MessageRole{
+  user
+  assistant
+}
+enum MessageType{
+  Result
+  Error
+}
+
+model Message{
+  id String @id @default(uuid())
+  content String
+  role MessageRole
+  type MessageType
+  createdat DateTime @default(now())
+  updatedat DateTime @updatedAt
+  fragment Fragment?
+}
+
+model Fragment{
+  id String @id @default(uuid())
+  messageId String @unique
+  message Message @relation(fields: [messageId],references: [id],onDelete: Cascade)
+  url String
+  title String
+  summary String?
+  files Json
+  createdat DateTime @default(now())
+  updatedat DateTime @updatedAt
+}

@@ -1,22 +1,31 @@
 import { inngest } from "./client";
-import { Agent, anthropic, createAgent, createTool,createNetwork } from "@inngest/agent-kit";
+import { Agent, anthropic, createAgent, createTool,createNetwork,Tool } from "@inngest/agent-kit";
 import { Sandbox } from '@e2b/code-interpreter';
-import { getSandbox } from "./utils";
+import { getSandbox, getOrCreateSandbox, lastAssistantTextMessageContent } from "./utils";
 import z from "zod";
 import { PROMPT } from "@/prompts";
+import  prisma  from "@/lib/db";
 
-export const helloWorld = inngest.createFunction(
-  { id: "hello-world" },
-  { event: "app/hello.world" },
+
+interface AgentState{
+  sandboxId: string;
+  summary: string;
+  files: { [path: string] : string };
+  jobId: string;
+  status: "idle" | "running" | "completed" | "error";
+}
+
+export const codeAgentic = inngest.createFunction(
+  { id: "codeAgent" },
+  { event: "code-agent/run" },
   async ({ event, step }) => {
+    const jobId = event.data.jobId;
     const sandboxid = await step.run("get-sandbox-id", async () => {
       const sandbox = await Sandbox.create("syntera-nextjs-fouad1");
       return sandbox.sandboxId;
     });
 
-    await step.sleep("wait-a-moment", "5s");
-
-    const codeagent = createAgent({
+    const codeagent = createAgent<AgentState>({
       name: "code-agent",
       description: "an expert coding agent",
       system: PROMPT,
@@ -31,7 +40,10 @@ export const helloWorld = inngest.createFunction(
             return await step?.run("terminal", async () => {
               const buffers = { stdout: "", stderr: "" };
               try {
-                const sandbox = await getSandbox(sandboxid);
+                const sandbox = await getOrCreateSandbox(sandboxid);
+                if (!sandbox) {
+                  return "ERROR: Failed to get or create sandbox.";
+                }
                 const result = await sandbox.commands.run(command, {
                   onStdout: (data: string) => {
                     buffers.stdout += data;
@@ -61,11 +73,14 @@ export const helloWorld = inngest.createFunction(
               }),
             ),
           }),
-          handler: async ({ files }, { step, network }) => {
-            const newfile = await step?.run("createORupdateFiles", async () => {
+          handler: async ({ files }, { step }) => {
+            return await step?.run("createORupdateFiles", async () => {
               try {
-                const updatedfiles = network.state.data.files || {};
-                const sandbox = await getSandbox(sandboxid);
+                const sandbox = await getOrCreateSandbox(sandboxid);
+                if (!sandbox) {
+                  return "ERROR: Failed to get or create sandbox.";
+                }
+                const updatedfiles = {};
                 for (const file of files) {
                   await sandbox.files.write(file.path, file.content);
                   updatedfiles[file.path] = file.content;
@@ -75,9 +90,6 @@ export const helloWorld = inngest.createFunction(
                 return "ERROR : " + e;
               }
             });
-            if (typeof newfile === "object") {
-              network.state.data.files = newfile;
-            }
           },
         }),
         createTool({
@@ -89,7 +101,10 @@ export const helloWorld = inngest.createFunction(
           handler: async ({ files }, { step }) => {
             return await step?.run("readFiles", async () => {
               try {
-                const sandbox = await getSandbox(sandboxid);
+                const sandbox = await getOrCreateSandbox(sandboxid);
+                if (!sandbox) {
+                  return "ERROR: Failed to get or create sandbox.";
+                }
                 const contents = [];
                 for (const file of files) {
                   const content = await sandbox.files.read(file);
@@ -104,18 +119,19 @@ export const helloWorld = inngest.createFunction(
         }),
       ],
       model: anthropic({
-        model: "claude-3-5-sonnet-latest",
+        model: "claude-3-5-sonnet-20241022",
         defaultParameters: {
-          temperature: 0.1
+          temperature: 0.1,
+          max_tokens: 8000,
         }
       }),
       lifecycle: {
-        onResponse: async ({ result }, { network }) => {
+        onResponse: async ({ result }, context) => {
           const lastAssistantMessageText =
             lastAssistantTextMessageContent(result);
-          if (lastAssistantMessageText && network) {
+          if (lastAssistantMessageText && context?.network) {
             if (lastAssistantMessageText.includes("<task_summary>")) {
-              network.state.data.summary = lastAssistantMessageText;
+              context.network.state.data.summary = lastAssistantMessageText;
             }
           }
           return result;
@@ -123,31 +139,92 @@ export const helloWorld = inngest.createFunction(
       }
     });
 
-    const network = createNetwork({
-      name = "coding-agent-network",
-      agents = [code-agent],
-      maxIter = 15,
-      router = async ({ network }) => {
+    const network = createNetwork<AgentState>({
+      name: "coding-agent-network",
+      agents: [codeagent],
+      maxIter: 15,
+      state: {
+        data: {
+          files: {},
+          summary: null
+        }
+      },
+      router: async ({ network }) => {
         const summary = network.state.data.summary;
         if(summary){
           return;
         }
         else{
-          return code-agent;
+          return codeagent;
         }
       }
     })
     const result = await network.run(event.data.value);
+    const isError = !result.state.data.summary || Object.keys(result.state.data.files || {}).length === 0;
     const sandboxurl = await step.run("get-sandbox-url", async () => {
-      const sandbox = await getSandbox(sandboxid);
+      const sandbox = await getOrCreateSandbox(sandboxid);
+      if (!sandbox) {
+        throw new Error("Failed to get or create sandbox.");
+      }
       const host = sandbox.getHost(3000);
       return `https://${host}`;
     });
+    await step.run("save-result", async () => {
+      if(isError){
+        return await prisma.message.create({
+          data: {
+            content: "Failed to generate the sandbox. Please try again.",
+            role : "ASSISTANT",
+            type : "RESULT",
+          },
+        });
+      }
+      return await prisma.message.create({
+        data: {
+          content: result.state.data.summary,
+          role : "ASSISTANT",
+          type : "RESULT",
+          fragment:{
+            create:{
+              sandbox: {
+                create: {
+                  url: sandboxurl,
+                  title: "fragment",
+                  files: result.state.data.files || {},
+                  summary: result.state.data.summary || null,
+                },
+              },
+            },
+          }
+        },
+      });
 
-    return { url: sandboxurl,
-      type : fragment,
-      files : result.state.data.files,
-      summary : result.state.data.summary,
-     };
+    }); // Closing the save-result step
+
+    const finalResult = { 
+      url: sandboxurl,
+      type: "fragment",
+      files: result.state.data.files || {},
+      summary: result.state.data.summary || null,
+    };
+
+    // Store the result if jobId is provided
+    if (jobId) {
+      await step.run("store-result", async () => {
+        // In a real application, you would store this in a database
+        // For now, we'll use a simple HTTP call to update the job status
+        try {
+          await fetch(`${process.env.NEXT_PUBLIC_APP_URL || 'http://localhost:3000'}/api/job-result`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ jobId, result: finalResult })
+          });
+        } catch (error) {
+          console.error('Failed to store job result:', error);
+        }
+      });
+    }
+
+    return finalResult;
   },
 );
